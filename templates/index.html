@@ -236,6 +236,21 @@
         </div>
     </section>
     {% include 'faq_widget.html' %}
+    <!-- Автоматическая прокрутка к сообщению об ошибке -->
+    <script>
+        window.addEventListener("load", function () {
+            const errorMessage = document.querySelector(
+                ".contact-form-container .flash-error"
+            );
+
+            if (errorMessage) {
+                errorMessage.scrollIntoView({
+                    behavior: "smooth",
+                    block: "center"
+                });
+            }
+        });
+    </script>
 </body>
 
 </html>
