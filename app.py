@@ -1,4 +1,5 @@
 import os
+import requests
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -21,6 +22,14 @@ from flask import g
 from db_logger import DatabaseLogger
 
 app = Flask(__name__)
+
+# Настройки Yandex SmartCaptcha
+app.config["SMARTCAPTCHA_CLIENT_KEY"] = os.getenv(
+    "SMARTCAPTCHA_CLIENT_KEY", ""
+)
+app.config["SMARTCAPTCHA_SERVER_KEY"] = os.getenv(
+    "SMARTCAPTCHA_SERVER_KEY", ""
+)
 
 # Инициализация технического логирования
 logger = DatabaseLogger(
@@ -99,6 +108,53 @@ login_manager.login_view = "admin_login"
 def load_user(user_id):
     return db.session.get(AdminUser, int(user_id))
 
+# Серверная проверка Yandex SmartCaptcha
+def verify_smartcaptcha(token):
+    server_key = app.config["SMARTCAPTCHA_SERVER_KEY"]
+
+    if not server_key:
+        app.logger.error("SmartCaptcha server key is missing")
+        return False
+
+    if not token:
+        return False
+
+    try:
+        response = requests.post(
+            "https://smartcaptcha.cloud.yandex.ru/validate",
+            data={
+                "secret": server_key,
+                "token": token,
+            },
+            timeout=5,
+            allow_redirects=False,
+        )
+
+        if response.status_code != 200:
+            app.logger.warning("SmartCaptcha HTTP error")
+            return False
+
+        result = response.json()
+
+        if not isinstance(result, dict):
+            return False
+
+        if result.get("status") != "ok":
+            return False
+
+        allowed_hosts = {
+            "aigolubev.ru",
+            "www.aigolubev.ru",
+            "127.0.0.1",
+            "127.0.0.1:5000",
+        }
+
+        return result.get("host") in allowed_hosts
+
+    except (requests.RequestException, ValueError):
+        app.logger.warning("SmartCaptcha validation error")
+        return False
+
 
 @app.route("/", methods=["GET", "POST"])
 def home():
@@ -128,6 +184,20 @@ def home():
         if request.form.get("website", "").strip():
             app.logger.warning("Spam blocked by honeypot")
             return redirect(url_for("home", _anchor="contacts"))
+
+        # Антиспам: серверная проверка SmartCaptcha
+        captcha_token = request.form.get("smart-token", "").strip()
+
+        if not verify_smartcaptcha(captcha_token):
+            app.logger.warning("Contact request blocked by SmartCaptcha")
+
+            flash(
+                "Не удалось пройти проверку «Я не робот». "
+                "Попробуйте ещё раз или свяжитесь с нами через MAX.",
+                "error",
+            )
+
+            return render_template("index.html", form=form)
         
         request_data = ContactRequest(
             name=form.name.data,
